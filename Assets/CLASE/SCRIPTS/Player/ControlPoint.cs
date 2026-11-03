@@ -22,6 +22,8 @@ public class ControlPoint : NetworkBehaviour
     private int lastPlayer1Score = -1;
     private int lastPlayer2Score = -1;
     private bool roundFinished;
+    private bool matchStarted;
+    private int winningTeam;
 
     public override void Spawned()
     {
@@ -33,6 +35,8 @@ public class ControlPoint : NetworkBehaviour
             winnerText.text = string.Empty;
             winnerText.gameObject.SetActive(false);
         }
+
+        if (!HasStateAuthority) requestStateRPC();
     }
 
     public override void FixedUpdateNetwork()
@@ -42,7 +46,14 @@ public class ControlPoint : NetworkBehaviour
             return;
         }
 
+        bool previousPlayer1Inside = player1Inside;
+        bool previousPlayer2Inside = player2Inside;
+        bool previousMatchStarted = matchStarted;
         validatePlayersInside();
+        if (previousPlayer1Inside != player1Inside || previousPlayer2Inside != player2Inside ||
+            previousMatchStarted != matchStarted)
+            syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
+        if (!matchStarted) return;
 
         float scoreAmount = scoreSpeed * Runner.DeltaTime;
         bool scoreChanged = false;
@@ -76,7 +87,7 @@ public class ControlPoint : NetworkBehaviour
 
         if (scoreChanged)
         {
-            syncScoreRPC(player1Score, player2Score);
+            syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
             logScores();
 
             if (player1Score >= maxScore)
@@ -115,78 +126,73 @@ public class ControlPoint : NetworkBehaviour
         lastPlayer1Score = currentPlayer1Score;
         lastPlayer2Score = currentPlayer2Score;
 
-        Debug.Log($"Jugador 1: {currentPlayer1Score} | Jugador 2: {currentPlayer2Score}");
+        Debug.Log($"Equipo azul: {currentPlayer1Score} | Equipo rojo: {currentPlayer2Score}");
     }
 
     private void OnTriggerEnter(Collider other)
     {
-        PlayerIdentity playerIdentity =
-            other.GetComponentInParent<PlayerIdentity>();
-
-        if (playerIdentity == null)
-        {
-            return;
-        }
-
-        if (playerIdentity.playerNumber == 1)
-        {
-            player1Inside = true;
-            player1Collider = other;
-            player1Object = playerIdentity.Object;
-            Debug.Log("Jugador 1 entro al punto");
-        }
-
-        else if (playerIdentity.playerNumber == 2)
-        {
-            player2Inside = true;
-            player2Collider = other;
-            player2Object = playerIdentity.Object;
-            Debug.Log("Jugador 2 entro al punto");
-        }
+        if (!HasStateAuthority || roundFinished) return;
+        validatePlayersInside();
+        syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
     }
 
     private void OnTriggerExit(Collider other)
     {
-        PlayerIdentity playerIdentity =
-            other.GetComponentInParent<PlayerIdentity>();
-
-        if (playerIdentity == null)
-        {
-            return;
-        }
-
-        if (playerIdentity.playerNumber == 1)
-        {
-            player1Inside = false;
-            player1Collider = null;
-            player1Object = null;
-            Debug.Log("Jugador 1 salio del punto");
-        }
-
-        else if (playerIdentity.playerNumber == 2)
-        {
-            player2Inside = false;
-            player2Collider = null;
-            player2Object = null;
-            Debug.Log("Jugador 2 salio del punto");
-        }
+        if (!HasStateAuthority || roundFinished) return;
+        validatePlayersInside();
+        syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
     }
 
     private void validatePlayersInside()
     {
-        if (player1Inside && !isPlayerStillInside(player1Object, player1Collider))
+        player1Inside = false;
+        player2Inside = false;
+        player1Collider = null;
+        player2Collider = null;
+        player1Object = null;
+        player2Object = null;
+        bool bluePresent = false;
+        bool redPresent = false;
+
+        foreach (PlayerIdentity playerIdentity in FindObjectsByType<PlayerIdentity>(FindObjectsSortMode.None))
         {
-            player1Inside = false;
-            player1Collider = null;
-            player1Object = null;
+            NetworkObject playerObject = playerIdentity.Object;
+            if (playerObject == null || !playerObject.IsValid || playerIdentity.Runner != Runner ||
+                !playerObject.IsInSimulation) continue;
+            bool connected = false;
+            foreach (PlayerRef player in Runner.ActivePlayers)
+            {
+                if (player == playerObject.InputAuthority)
+                {
+                    connected = true;
+                    break;
+                }
+            }
+            if (!connected) continue;
+            if (playerIdentity.teamNumber == 1) bluePresent = true;
+            else if (playerIdentity.teamNumber == 2) redPresent = true;
+            else continue;
+
+            foreach (Collider playerCollider in playerIdentity.GetComponentsInChildren<Collider>())
+            {
+                if (!isPlayerStillInside(playerObject, playerCollider)) continue;
+                if (playerIdentity.teamNumber == 1)
+                {
+                    player1Inside = true;
+                    player1Collider = playerCollider;
+                    player1Object = playerObject;
+                }
+                else
+                {
+                    player2Inside = true;
+                    player2Collider = playerCollider;
+                    player2Object = playerObject;
+                }
+                break;
+            }
         }
 
-        if (player2Inside && !isPlayerStillInside(player2Object, player2Collider))
-        {
-            player2Inside = false;
-            player2Collider = null;
-            player2Object = null;
-        }
+        if (bluePresent && redPresent) matchStarted = true;
     }
 
     private bool isPlayerStillInside(NetworkObject playerObject, Collider playerCollider)
@@ -207,24 +213,36 @@ public class ControlPoint : NetworkBehaviour
         return controlPointCollider.bounds.Intersects(playerCollider.bounds);
     }
 
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void requestStateRPC()
+    {
+        syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
+        if (roundFinished) showWinnerRPC(winningTeam);
+    }
+
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
-    private void syncScoreRPC(float newPlayer1Score, float newPlayer2Score)
+    private void syncScoreRPC(float newPlayer1Score, float newPlayer2Score,
+        bool newPlayer1Inside, bool newPlayer2Inside, bool newMatchStarted)
     {
         player1Score = newPlayer1Score;
         player2Score = newPlayer2Score;
+        player1Inside = newPlayer1Inside;
+        player2Inside = newPlayer2Inside;
+        matchStarted = newMatchStarted;
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
     private void showWinnerRPC(int winnerNumber)
     {
         roundFinished = true;
+        winningTeam = winnerNumber;
 
         if (winnerText == null)
         {
             return;
         }
 
-        winnerText.text = winnerNumber == 1 ? "J1 GANÓ" : "J2 GANÓ";
+        winnerText.text = winnerNumber == 1 ? "EQUIPO AZUL GANÓ" : "EQUIPO ROJO GANÓ";
         winnerText.gameObject.SetActive(true);
     }
 }
