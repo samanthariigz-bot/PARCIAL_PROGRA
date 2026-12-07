@@ -6,6 +6,7 @@ using UnityEngine;
 public class MovementController : NetworkBehaviour
 {
     private Rigidbody rbPlayer;
+    private ControlPoint controlPoint;
 
     [SerializeField] private Animator _animator;
     [SerializeField] private SimpleKCC kcc;
@@ -38,6 +39,8 @@ public class MovementController : NetworkBehaviour
 
     public override void FixedUpdateNetwork()
     {
+        if (controlPoint == null) controlPoint = FindFirstObjectByType<ControlPoint>();
+        if (controlPoint == null || !controlPoint.matchStarted || controlPoint.roundFinished) return;
         if (GetInput(out NetworkInfoData input))
         {
             Movement(input);
@@ -106,6 +109,7 @@ public class MovementController : NetworkBehaviour
     [Rpc(RpcSources.InputAuthority, RpcTargets.StateAuthority)]
     private void requestShootRPC()
     {
+        if (controlPoint == null || !controlPoint.matchStarted || controlPoint.roundFinished) return;
         if (projectilePrefab != null && shootPoint != null)
         {
             Runner.Spawn(projectilePrefab, shootPoint.position, shootPoint.rotation, Object.InputAuthority);

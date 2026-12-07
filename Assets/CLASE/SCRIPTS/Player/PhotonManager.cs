@@ -8,10 +8,25 @@ using UnityEngine.Events;
 using UnityEngine.SceneManagement;
 using TMPro;
 using UnityEngine.UI;
+using System.Threading;
+using PlayFab;
 
 public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
 {
     private NetworkRunner networkRunner;
+    public static bool returningToMenu;
+    public static string returnMessage;
+    public bool activeMatch;
+    public bool inputBlocked;
+    private bool leavingMatch;
+    [SerializeField] private GameObject matchMenuPanel;
+    [SerializeField] private TMP_Text matchStatus;
+    [SerializeField] private TMP_Text scoreboardText;
+    [SerializeField] private TMP_Text personalText;
+    [SerializeField] private TMP_Text resultText;
+    private ControlPoint controlPoint;
+    private float nextHudRefresh;
+    private bool resultShown;
     public List<SessionInfo> sessionList = new List<SessionInfo>();
     public UnityEvent onSessionListUpdated = new UnityEvent();
 
@@ -38,22 +53,61 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
     [SerializeField] private TMP_InputField joinSessionName;
     [SerializeField] private TMP_InputField playerCountInput;
     [SerializeField] private Toggle privateGameToggle;
+    [SerializeField] private TMP_Text sessionCodeText;
+    [SerializeField] private Button resumeButton;
+    [SerializeField] private Button returnButton;
+    [SerializeField] private Button exitButton;
     private bool startingMatch;
-    private GameObject sessionCodeCanvas;
+    [SerializeField] private GameObject sessionCodeCanvas;
 
     private void Awake()
     {
-        networkRunner = GetComponent<NetworkRunner>();
+        if (sessionCodeCanvas != null) sessionCodeCanvas.SetActive(false);
+        if (matchMenuPanel != null) matchMenuPanel.SetActive(false);
+        if (resumeButton != null) resumeButton.onClick.AddListener(resumeMatch);
+        if (returnButton != null) returnButton.onClick.AddListener(returnToMenu);
+        if (exitButton != null) exitButton.onClick.AddListener(exitGame);
+        MenuUI menuUi = lobbyCanvas.GetComponent<MenuUI>();
+        if (resumeButton != null) menuUi.registerButtonSound(resumeButton);
+        if (returnButton != null) menuUi.registerButtonSound(returnButton);
+        if (exitButton != null) menuUi.registerButtonSound(exitButton);
+        NetworkRunner originalRunner = GetComponent<NetworkRunner>();
+        if (originalRunner != null) Destroy(originalRunner);
+    }
+
+    private void OnDestroy()
+    {
+        if (networkRunner == null) return;
+        networkRunner.RemoveCallbacks(this);
+        if (Application.isPlaying && !networkRunner.IsShutdown)
+            _ = networkRunner.Shutdown();
+    }
+
+    private void createRunner()
+    {
+        GameObject runnerObject = new GameObject("PhotonRunner");
+        networkRunner = runnerObject.AddComponent<NetworkRunner>();
+        networkRunner.ProvideInput = true;
+        runnerObject.AddComponent<NetworkSceneManagerDefault>();
+        runnerObject.AddComponent<NetworkObjectProviderDefault>();
         networkRunner.AddCallbacks(this);
+    }
+
+    public async Task<StartGameResult> connectLobby(CancellationToken cancellationToken)
+    {
+        if (networkRunner == null || networkRunner.IsShutdown) createRunner();
+        return await networkRunner.JoinSessionLobby(SessionLobby.Custom,
+            "Looby de pruebas para clase", cancellationToken: cancellationToken);
     }
 
     private async Task StartCustomMatch(GameMode mode)
     {
+        if (!lobbyCanvas.GetComponent<MenuUI>().canEnterGame()) return;
         string matchName;
         if (mode == GameMode.Host)
         {
             matchName = sessionName.text.Trim();
-            matchName = string.IsNullOrEmpty(matchName) ? GenericFunctions.RandomName(5) : matchName;
+            matchName = string.IsNullOrEmpty(matchName) ? GenericFunctions.RandomName(6) : matchName;
             sessionName.text = matchName;
         }
         else
@@ -73,14 +127,15 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
 
     private async Task StartQuickMatch(GameMode mode)
     {
-        string matchName = GenericFunctions.RandomName(5);
+        if (!lobbyCanvas.GetComponent<MenuUI>().canEnterGame()) return;
+        string matchName = GenericFunctions.RandomName(6);
         sessionName.text = matchName;
-        await StartMatch(mode, matchName, false);
+        await StartMatch(mode, matchName, false, 10);
     }
 
-    private async Task StartMatch(GameMode mode, string matchName, bool isPrivate)
+    private async Task StartMatch(GameMode mode, string matchName, bool isPrivate, int playerLimit = 0)
     {
-        if (startingMatch) return;
+        if (startingMatch || !lobbyCanvas.GetComponent<MenuUI>().canEnterGame()) return;
         startingMatch = true;
         MenuUI menuUi = null;
         try
@@ -97,12 +152,11 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
             }
             else
             {
-                Debug.LogError("Escena no valida");
-                return;
+                throw new Exception("La escena de juego no esta disponible.");
             }
 
-            int maxPlayers = 2;
-            if (mode == GameMode.Host && playerCountInput != null)
+            int maxPlayers = playerLimit > 0 ? playerLimit : 2;
+            if (playerLimit == 0 && mode == GameMode.Host && playerCountInput != null)
             {
                 if (!int.TryParse(playerCountInput.text, out maxPlayers))
                     maxPlayers = 2;
@@ -117,26 +171,30 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
                 Scene = sceneInfo,
                 PlayerCount = maxPlayers,
                 IsVisible = !isPrivate,
+                SceneManager = networkRunner.GetComponent<NetworkSceneManagerDefault>(),
+                ObjectProvider = networkRunner.GetComponent<NetworkObjectProviderDefault>(),
                 EnableClientSessionCreation = false,
                 CustomLobbyName = "Looby de pruebas para clase"
             });
             if (!result.Ok)
-            {
-                Debug.LogWarning("No se pudo iniciar la partida: " + result.ShutdownReason);
-                if (mode == GameMode.Client)
-                {
-                    lobbyCanvas.GetComponent<MenuUI>().ShowJoinGame();
-                    lobbyCanvas.GetComponent<MenuUI>().ShowGameNotFound();
-                }
-                return;
-            }
+                throw new Exception("No se pudo conectar a la partida: " + result.ShutdownReason);
+            activeMatch = true;
+            inputBlocked = false;
             Debug.Log("Codigo de la partida: " + matchName);
             lobbyCanvas.SetActive(false);
             ShowSessionCode(matchName);
         }
         catch (Exception exception)
         {
-            Debug.LogException(exception, this);
+            Debug.LogWarning(exception.Message);
+            if (this != null)
+            {
+                lobbyCanvas.SetActive(true);
+                menuUi.lobbyReady = false;
+                await menuUi.connectLobbyAsync();
+                menuUi.ShowMainMenu();
+                menuUi.showError("No se pudo entrar a la partida. Puede estar llena, cerrada o sin conexion.\n" + exception.Message);
+            }
         }
         finally
         {
@@ -160,6 +218,19 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
         _ = StartQuickMatch(GameMode.Host);
     }
 
+    public void StartQuickGameAsClient()
+    {
+        MenuUI menuUi = lobbyCanvas.GetComponent<MenuUI>();
+        if (startingMatch || !menuUi.canEnterGame()) return;
+        foreach (SessionInfo session in sessionList)
+        {
+            if (!session.IsOpen || !session.IsVisible || session.PlayerCount >= session.MaxPlayers) continue;
+            JoinSessionByName(session.Name);
+            return;
+        }
+        menuUi.showError("No hay partidas con espacio. Puedes iniciar una o crear tu propio lobby.");
+    }
+
     public void JoinSessionByName(string matchName)
     {
         if (startingMatch || string.IsNullOrWhiteSpace(matchName)) return;
@@ -169,44 +240,136 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
 
     private void ShowSessionCode(string matchName)
     {
-        if (sessionCodeCanvas != null) Destroy(sessionCodeCanvas);
+        sessionCodeText.text = "SALA / CODIGO\n" + matchName;
+        matchMenuPanel.SetActive(false);
+        sessionCodeCanvas.SetActive(true);
+    }
 
-        sessionCodeCanvas = new GameObject("SessionCodeCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-        sessionCodeCanvas.transform.SetParent(transform, false);
-        Canvas canvas = sessionCodeCanvas.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 100;
-        CanvasScaler scaler = sessionCodeCanvas.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
+    private void Update()
+    {
+        if (!activeMatch || leavingMatch) return;
+        if (controlPoint == null) controlPoint = FindFirstObjectByType<ControlPoint>();
+        if (UnityEngine.InputSystem.Keyboard.current != null &&
+            UnityEngine.InputSystem.Keyboard.current.escapeKey.wasPressedThisFrame &&
+            controlPoint != null && !controlPoint.roundFinished)
+        {
+            inputBlocked = !inputBlocked;
+            matchMenuPanel.SetActive(inputBlocked);
+            Cursor.lockState = inputBlocked ? CursorLockMode.None : CursorLockMode.Locked;
+            Cursor.visible = inputBlocked;
+        }
+        if (Time.unscaledTime < nextHudRefresh) return;
+        nextHudRefresh = Time.unscaledTime + 0.15f;
+        if (controlPoint == null || matchStatus == null) return;
+        matchStatus.text = controlPoint.matchStarted
+            ? "AZUL " + Mathf.FloorToInt(controlPoint.blueScore) + "% | ROJO " + Mathf.FloorToInt(controlPoint.redScore) + "%"
+            : "Esperando jugadores";
+        if (controlPoint.matchStarted && !controlPoint.roundFinished)
+            matchStatus.text += controlPoint.pointContested ? "\nPunto disputado" : "\nCaptura el punto para llegar al 100%";
+        string scoreboard = "JUGADOR       KILLS/MUERTES\n";
+        PlayerIdentity localPlayer = null;
+        foreach (PlayerIdentity identity in FindObjectsByType<PlayerIdentity>(FindObjectsSortMode.None))
+        {
+            if (identity.Object == null || !identity.Object.IsValid || identity.Runner != networkRunner) continue;
+            int index = identity.playerNumber - 1;
+            if (index < 0 || index >= 10) continue;
+            scoreboard += (identity.teamNumber == 1 ? "Azul " : "Rojo ") + identity.playerName + "  " +
+                controlPoint.matchKills[index] + " / " + controlPoint.matchDeaths[index] + "\n";
+            if (identity.HasInputAuthority) localPlayer = identity;
+        }
+        scoreboardText.text = scoreboard;
+        PlayfabManager playerData = lobbyCanvas.GetComponent<PlayfabManager>();
+        personalText.text = "WASD: mover | Shift: correr | Clic derecho: disparar | Esc: pausa";
+        if (localPlayer != null)
+        {
+            PlayerHealth health = localPlayer.GetComponent<PlayerHealth>();
+            personalText.text = "Equipo " + (localPlayer.teamNumber == 1 ? "azul" : "rojo") +
+                " | Vida: " + health.currentHealth + " | Kills: " + playerData.kills + " | Muertes: " + playerData.deaths +
+                "\n" + personalText.text;
+        }
+        if (controlPoint.roundFinished && !resultShown)
+        {
+            inputBlocked = true;
+            resultShown = true;
+            int localTeam = localPlayer != null ? localPlayer.teamNumber : 0;
+            resultText.text = (localTeam == controlPoint.winningTeam ? "VICTORIA" : "DERROTA") +
+                "\nGanador: equipo " + (controlPoint.winningTeam == 1 ? "azul" : "rojo") +
+                " | Perdedor: equipo " + (controlPoint.winningTeam == 1 ? "rojo" : "azul");
+            matchMenuPanel.transform.Find("Continuar").gameObject.SetActive(false);
+            matchMenuPanel.SetActive(true);
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+    }
 
-        GameObject panel = new GameObject("SessionCodePanel", typeof(RectTransform), typeof(Image));
-        panel.transform.SetParent(sessionCodeCanvas.transform, false);
-        RectTransform panelRect = panel.GetComponent<RectTransform>();
-        panelRect.anchorMin = panelRect.anchorMax = Vector2.one;
-        panelRect.pivot = Vector2.one;
-        panelRect.anchoredPosition = new Vector2(-24f, -24f);
-        panelRect.sizeDelta = new Vector2(500f, 90f);
-        Image background = panel.GetComponent<Image>();
-        background.color = new Color(0.04f, 0.05f, 0.08f, 0.85f);
-        background.raycastTarget = false;
+    private void resumeMatch()
+    {
+        if (controlPoint != null && controlPoint.roundFinished) return;
+        inputBlocked = false;
+        matchMenuPanel.SetActive(false);
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+    }
 
-        GameObject label = new GameObject("SessionCodeText", typeof(RectTransform), typeof(TextMeshProUGUI));
-        label.transform.SetParent(panel.transform, false);
-        TextMeshProUGUI text = label.GetComponent<TextMeshProUGUI>();
-        text.rectTransform.anchorMin = Vector2.zero;
-        text.rectTransform.anchorMax = Vector2.one;
-        text.rectTransform.offsetMin = new Vector2(16f, 8f);
-        text.rectTransform.offsetMax = new Vector2(-16f, -8f);
-        text.raycastTarget = false;
-        text.richText = false;
-        text.enableAutoSizing = true;
-        text.fontSizeMin = 16f;
-        text.fontSizeMax = 28f;
-        text.alignment = TextAlignmentOptions.Center;
-        text.color = Color.white;
-        text.text = "SALA / CODIGO\n" + matchName;
+    public void returnToMenu()
+    {
+        _ = returnToMenuAsync(null);
+    }
+
+    private async Task returnToMenuAsync(string message)
+    {
+        if (leavingMatch) return;
+        leavingMatch = true;
+        inputBlocked = true;
+        returningToMenu = true;
+        returnMessage = message;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        try
+        {
+            await lobbyCanvas.GetComponent<PlayfabManager>().saveCombatDataAsync();
+        }
+        catch (Exception exception)
+        {
+            returnMessage = "No se pudieron guardar tus ultimos datos. " + exception.Message;
+        }
+        try
+        {
+            if (networkRunner != null && !networkRunner.IsShutdown) await networkRunner.Shutdown();
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning(exception.Message);
+        }
+        if (this != null) SceneManager.LoadScene(0);
+    }
+
+    private async void exitGame()
+    {
+        await exitGameAsync();
+    }
+
+    public async Task exitGameAsync()
+    {
+        if (leavingMatch) return;
+        leavingMatch = true;
+        inputBlocked = true;
+        try
+        {
+            await lobbyCanvas.GetComponent<PlayfabManager>().saveCombatDataAsync();
+        }
+        catch (Exception exception)
+        {
+            leavingMatch = false;
+            lobbyCanvas.GetComponent<MenuUI>().showError("No se pudo guardar antes de salir. Intentalo de nuevo. " + exception.Message);
+            return;
+        }
+        if (networkRunner != null && !networkRunner.IsShutdown) await networkRunner.Shutdown();
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
     }
 
     public void OnPlayerJoined(NetworkRunner runner, PlayerRef player)
@@ -233,6 +396,8 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
             if (spawnIndex >= 10) return;
 
             playerSpawnIndexes[player] = spawnIndex;
+            ControlPoint point = FindFirstObjectByType<ControlPoint>();
+            if (point != null && point.Object != null && point.Object.IsValid) point.clearPlayerScore(spawnIndex + 1);
             Transform spawnPoint = spawnIndex % 2 == 0 ? player1Spawn : player2Spawn;
             int spawnSlot = spawnIndex / 2;
             float spawnOffset = spawnSlot == 0 ? 0f :
@@ -304,8 +469,9 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
 
     public void OnInput(NetworkRunner runner, NetworkInput input)
     {
-        if (InputManager.Instance == null)
+        if (InputManager.Instance == null || inputBlocked)
         {
+            input.Set(default(NetworkInfoData));
             return;
         }
 
@@ -357,6 +523,8 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
         NetDisconnectReason reason)
     {
         if (sessionCodeCanvas != null) sessionCodeCanvas.SetActive(false);
+        if (activeMatch && !leavingMatch)
+            _ = returnToMenuAsync("Se perdio la conexion con la partida o el host se salio.");
     }
 
     public void OnHostMigration(
@@ -442,7 +610,7 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
         NetworkRunner runner,
         List<SessionInfo> sessionList)
     {
-        this.sessionList = new List<SessionInfo>(sessionList);
+        this.sessionList = sessionList.FindAll(session => session.IsOpen && session.IsVisible && session.PlayerCount < session.MaxPlayers);
         onSessionListUpdated.Invoke();
     }
 
@@ -451,6 +619,8 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
         ShutdownReason shutdownReason)
     {
         if (sessionCodeCanvas != null) sessionCodeCanvas.SetActive(false);
+        if (activeMatch && !leavingMatch)
+            _ = returnToMenuAsync("Se perdio la conexion con la partida o el host se salio.");
     }
 
     public void OnUserSimulationMessage(
@@ -459,7 +629,7 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
     {
     }
 
-    public async void CreateGame()
+    public void CreateGame()
     {
         if (lobbyCanvas != null)
         {
@@ -467,7 +637,7 @@ public class PhotonManager : MonoBehaviour, INetworkRunnerCallbacks
         }
     }
 
-    public async void JoinGame()
+    public void JoinGame()
     {
         if (lobbyCanvas != null)
         {

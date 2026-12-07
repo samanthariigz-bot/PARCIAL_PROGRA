@@ -21,7 +21,6 @@ public class InputManager : MonoBehaviour
         else
         {
             Instance = this;
-            DontDestroyOnLoad(this.gameObject);
             Debug.Log("Instance created");
         }
 
@@ -38,6 +37,12 @@ public class InputManager : MonoBehaviour
     {
         playerControls?.Disable();
         firePressed = false;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+        playerControls?.Dispose();
     }
 
     private void Update()

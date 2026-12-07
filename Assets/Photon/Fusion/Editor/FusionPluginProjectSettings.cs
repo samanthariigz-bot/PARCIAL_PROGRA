@@ -1,4 +1,4 @@
-﻿namespace Fusion.Editor {
+namespace Fusion.Editor {
   using System;
   using System.Collections.Generic;
   using System.Diagnostics;
@@ -19,6 +19,7 @@
   using Assembly = System.Reflection.Assembly;
   using Debug = UnityEngine.Debug;
 
+  [FusionGlobalScriptableObject("Assets/Photon/Fusion/Editor/FusionPluginProjectSettings.asset")]
   [CreateAssetMenu(menuName = "Fusion/Plugin Project Settings")]
   public partial class FusionPluginProjectSettings : FusionGlobalScriptableObject<FusionPluginProjectSettings> {
 

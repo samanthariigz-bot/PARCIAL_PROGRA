@@ -31,6 +31,8 @@ public class PlayerAttack : NetworkBehaviour
     [Rpc(RpcSources.InputAuthority, RpcTargets.StateAuthority)]
     private void RPC_RequestFire()
     {
+        ControlPoint point = FindFirstObjectByType<ControlPoint>();
+        if (point == null || !point.matchStarted || point.roundFinished) return;
         if (projectilePrefab != null && spawnPoint != null)
         {
             Runner.Spawn(

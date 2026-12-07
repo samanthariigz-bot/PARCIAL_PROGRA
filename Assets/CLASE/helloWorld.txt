@@ -1,0 +1,16 @@
+handlers.helloWorld = function (args, context) {
+    if (!args || typeof args.playerNickname !== "string" ||
+        typeof args.playerLevel !== "number" ||
+        typeof args.tutorialCompleted !== "boolean") {
+        throw new Error("Los argumentos deben ser string, numero y bool.");
+    }
+
+    var modifiedNickname = args.playerNickname + " de Oldverwatch";
+    var modifiedLevel = args.playerLevel + 10;
+    var modifiedTutorialCompleted = !args.tutorialCompleted;
+    var message = "Hola " + modifiedNickname +
+        ", nivel: " + modifiedLevel +
+        ", tutorial completado: " + modifiedTutorialCompleted;
+
+    return { messageValue: message };
+};

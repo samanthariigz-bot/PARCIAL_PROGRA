@@ -1,0 +1,47 @@
+handlers.loadCombatData = function (args, context) {
+    var storedData = server.GetUserData({
+        PlayFabId: currentPlayerId,
+        Keys: ["kills", "deaths", "weaponColor"]
+    }).Data || {};
+    var kills = storedData.kills ? Number(storedData.kills.Value) : 0;
+    var deaths = storedData.deaths ? Number(storedData.deaths.Value) : 0;
+    var weaponColor = storedData.weaponColor ? storedData.weaponColor.Value : "#FF80C0";
+    if (!isFinite(kills) || kills < 0 || Math.floor(kills) !== kills ||
+        !isFinite(deaths) || deaths < 0 || Math.floor(deaths) !== deaths ||
+        kills > 2147483647 || deaths > 2147483647 ||
+        !/^#[0-9a-fA-F]{6}$/.test(weaponColor)) {
+        throw new Error("Los datos de combate guardados no son válidos.");
+    }
+    if (!storedData.kills || !storedData.deaths || !storedData.weaponColor) {
+        server.UpdateUserData({
+            PlayFabId: currentPlayerId,
+            Data: { kills: kills.toString(), deaths: deaths.toString(), weaponColor: weaponColor },
+            Permission: "Private"
+        });
+    }
+    var profile = server.GetUserAccountInfo({ PlayFabId: currentPlayerId }).UserInfo;
+    var nickname = profile.TitleInfo && profile.TitleInfo.DisplayName;
+    if (!nickname) nickname = profile.Username || "Jugador";
+    return { success: true, kills: kills, deaths: deaths, weaponColor: weaponColor, nickname: nickname };
+};
+
+handlers.saveCombatData = function (args, context) {
+    if (!args || typeof args.kills !== "number" || typeof args.deaths !== "number" ||
+        !isFinite(args.kills) || !isFinite(args.deaths) ||
+        args.kills < 0 || args.deaths < 0 ||
+        Math.floor(args.kills) !== args.kills || Math.floor(args.deaths) !== args.deaths ||
+        args.kills > 2147483647 || args.deaths > 2147483647 ||
+        typeof args.weaponColor !== "string" || !/^#[0-9a-fA-F]{6}$/.test(args.weaponColor)) {
+        throw new Error("Revisa las kills, las muertes y el color del arma.");
+    }
+    var storedData = server.GetUserData({ PlayFabId: currentPlayerId, Keys: ["kills", "deaths"] }).Data || {};
+    var kills = Math.max(args.kills, storedData.kills ? Number(storedData.kills.Value) : 0);
+    var deaths = Math.max(args.deaths, storedData.deaths ? Number(storedData.deaths.Value) : 0);
+    if (!isFinite(kills) || !isFinite(deaths)) throw new Error("Las estadísticas guardadas no son válidas.");
+    server.UpdateUserData({
+        PlayFabId: currentPlayerId,
+        Data: { kills: kills.toString(), deaths: deaths.toString(), weaponColor: args.weaponColor.toUpperCase() },
+        Permission: "Private"
+    });
+    return { success: true, kills: kills, deaths: deaths, weaponColor: args.weaponColor.toUpperCase() };
+};

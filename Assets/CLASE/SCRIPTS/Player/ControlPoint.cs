@@ -21,9 +21,14 @@ public class ControlPoint : NetworkBehaviour
 
     private int lastPlayer1Score = -1;
     private int lastPlayer2Score = -1;
-    private bool roundFinished;
-    private bool matchStarted;
-    private int winningTeam;
+    public bool roundFinished;
+    public bool matchStarted;
+    public int winningTeam;
+    public float blueScore;
+    public float redScore;
+    public bool pointContested;
+    public int[] matchKills = new int[10];
+    public int[] matchDeaths = new int[10];
 
     public override void Spawned()
     {
@@ -53,7 +58,7 @@ public class ControlPoint : NetworkBehaviour
         if (previousPlayer1Inside != player1Inside || previousPlayer2Inside != player2Inside ||
             previousMatchStarted != matchStarted)
             syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
-        if (!matchStarted) return;
+        if (!matchStarted || roundFinished) return;
 
         float scoreAmount = scoreSpeed * Runner.DeltaTime;
         bool scoreChanged = false;
@@ -193,6 +198,7 @@ public class ControlPoint : NetworkBehaviour
         }
 
         if (bluePresent && redPresent) matchStarted = true;
+        else if (matchStarted && (bluePresent || redPresent)) finishRound(bluePresent ? 1 : 2);
     }
 
     private bool isPlayerStillInside(NetworkObject playerObject, Collider playerCollider)
@@ -213,11 +219,50 @@ public class ControlPoint : NetworkBehaviour
         return controlPointCollider.bounds.Intersects(playerCollider.bounds);
     }
 
+    public void recordElimination(PlayerIdentity attacker, PlayerIdentity victim)
+    {
+        if (!HasStateAuthority || !matchStarted || roundFinished || victim == null) return;
+        int victimIndex = victim.playerNumber - 1;
+        if (victimIndex < 0 || victimIndex >= 10) return;
+        matchDeaths[victimIndex]++;
+        syncPlayerScoreRPC(victimIndex, matchKills[victimIndex], matchDeaths[victimIndex]);
+        recordPersonalCombatRPC(victim.Object.InputAuthority, false);
+        if (attacker == null || attacker == victim || attacker.teamNumber == victim.teamNumber) return;
+        int attackerIndex = attacker.playerNumber - 1;
+        if (attackerIndex < 0 || attackerIndex >= 10) return;
+        matchKills[attackerIndex]++;
+        syncPlayerScoreRPC(attackerIndex, matchKills[attackerIndex], matchDeaths[attackerIndex]);
+        recordPersonalCombatRPC(attacker.Object.InputAuthority, true);
+    }
+
+    public void clearPlayerScore(int number)
+    {
+        if (!HasStateAuthority || number < 1 || number > 10) return;
+        syncPlayerScoreRPC(number - 1, 0, 0);
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void syncPlayerScoreRPC(int index, int kills, int deaths)
+    {
+        if (index < 0 || index >= 10) return;
+        matchKills[index] = kills;
+        matchDeaths[index] = deaths;
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void recordPersonalCombatRPC(PlayerRef player, bool earnedKill)
+    {
+        if (Runner.LocalPlayer != player) return;
+        PlayfabManager manager = FindFirstObjectByType<PlayfabManager>(FindObjectsInactive.Include);
+        if (manager != null) manager.recordCombat(earnedKill);
+    }
+
     [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
     private void requestStateRPC()
     {
         syncScoreRPC(player1Score, player2Score, player1Inside, player2Inside, matchStarted);
         if (roundFinished) showWinnerRPC(winningTeam);
+        for (int i = 0; i < 10; i++) syncPlayerScoreRPC(i, matchKills[i], matchDeaths[i]);
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
@@ -229,6 +274,9 @@ public class ControlPoint : NetworkBehaviour
         player1Inside = newPlayer1Inside;
         player2Inside = newPlayer2Inside;
         matchStarted = newMatchStarted;
+        blueScore = newPlayer1Score;
+        redScore = newPlayer2Score;
+        pointContested = newPlayer1Inside && newPlayer2Inside;
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
@@ -242,7 +290,7 @@ public class ControlPoint : NetworkBehaviour
             return;
         }
 
-        winnerText.text = winnerNumber == 1 ? "EQUIPO AZUL GANÓ" : "EQUIPO ROJO GANÓ";
+        winnerText.text = winnerNumber == 1 ? "EQUIPO AZUL GANO" : "EQUIPO ROJO GANO";
         winnerText.gameObject.SetActive(true);
     }
 }

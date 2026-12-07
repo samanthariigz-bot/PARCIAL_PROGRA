@@ -1,0 +1,56 @@
+handlers.uploadPlayerData = function (args, context) {
+    if (!args || typeof args.playerNickname !== "string" ||
+        typeof args.playerLevel !== "number" || !isFinite(args.playerLevel) ||
+        Math.floor(args.playerLevel) !== args.playerLevel || args.playerLevel < 1 ||
+        args.playerLevel > 2147483647 || typeof args.tutorialCompleted !== "boolean") {
+        throw new Error("Revisa el nombre, el nivel y el tutorial.");
+    }
+
+    var savedNickname = args.playerNickname.trim();
+    if (savedNickname.length === 0 || savedNickname.length > 100) {
+        throw new Error("El nombre debe tener entre 1 y 100 caracteres.");
+    }
+    var savedLevel = args.playerLevel.toString();
+    var savedTutorial = args.tutorialCompleted.toString();
+
+    server.UpdateUserData({
+        PlayFabId: currentPlayerId,
+        Data: {
+            playerNickname: savedNickname,
+            playerLevel: savedLevel,
+            tutorialCompleted: savedTutorial
+        },
+        Permission: "Private"
+    });
+
+    return { success: true };
+};
+
+handlers.getPlayerData = function (args, context) {
+    var savedData = server.GetUserData({
+        PlayFabId: currentPlayerId,
+        Keys: ["playerNickname", "playerLevel", "tutorialCompleted"]
+    }).Data;
+
+    if (!savedData || !savedData.playerNickname || !savedData.playerLevel ||
+        !savedData.tutorialCompleted) {
+        return { success: false };
+    }
+
+    var savedNickname = savedData.playerNickname.Value;
+    var savedLevel = Number(savedData.playerLevel.Value);
+    var savedTutorial = savedData.tutorialCompleted.Value.toLowerCase();
+    if (typeof savedNickname !== "string" || savedNickname.trim().length === 0 ||
+        savedData.playerLevel.Value.trim().length === 0 || !isFinite(savedLevel) ||
+        Math.floor(savedLevel) !== savedLevel || savedLevel < 1 || savedLevel > 2147483647 ||
+        (savedTutorial !== "true" && savedTutorial !== "false")) {
+        throw new Error("Los datos guardados no tienen los tipos correctos.");
+    }
+
+    return {
+        success: true,
+        playerNickname: savedNickname,
+        playerLevel: savedLevel,
+        tutorialCompleted: savedTutorial === "true"
+    };
+};

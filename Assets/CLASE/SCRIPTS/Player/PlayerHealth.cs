@@ -10,20 +10,26 @@ public class PlayerHealth : NetworkBehaviour
 
     public override void Spawned()
     {
-        if (HasStateAuthority)
-        {
-            currentHealth = maxHealth;
-        }
+        currentHealth = maxHealth;
     }
 
     public void TakeDamage(int damage, PlayerRef attacker)
     {
         if (!HasStateAuthority) return;
         if (currentHealth <= 0) return;
+        ControlPoint point = FindFirstObjectByType<ControlPoint>();
+        if (point == null || !point.matchStarted || point.roundFinished) return;
+        PlayerIdentity victim = GetComponent<PlayerIdentity>();
+        foreach (PlayerIdentity identity in FindObjectsByType<PlayerIdentity>(FindObjectsSortMode.None))
+        {
+            if (identity.Object != null && identity.Object.IsValid && identity.Object.InputAuthority == attacker &&
+                victim != null && identity.teamNumber == victim.teamNumber) return;
+        }
 
-        currentHealth -= damage;
+        currentHealth = Mathf.Max(0, currentHealth - damage);
+        syncHealthRPC(currentHealth);
 
-        Debug.Log($"{Object.InputAuthority} recibio {damage} de daño. Vida: {currentHealth}");
+        Debug.Log($"{Object.InputAuthority} recibio {damage} de dano. Vida: {currentHealth}");
 
         if (currentHealth <= 0)
         {
@@ -82,6 +88,8 @@ public class PlayerHealth : NetworkBehaviour
             }
         }
 
+        ControlPoint point = FindFirstObjectByType<ControlPoint>();
+        if (point != null) point.recordElimination(attackerIdentity, victimIdentity);
         Debug.Log($"{attacker} mato a {deadPlayer}");
 
         PhotonManager photonManager = FindFirstObjectByType<PhotonManager>();
@@ -92,6 +100,12 @@ public class PlayerHealth : NetworkBehaviour
         {
             photonManager.RespawnPlayer(deadPlayer);
         }
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void syncHealthRPC(int health)
+    {
+        currentHealth = health;
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]

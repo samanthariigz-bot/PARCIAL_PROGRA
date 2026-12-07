@@ -212,9 +212,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bd4305cb71c5e6145b138357e7d3767c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  lobbyNameLabel: {fileID: 6474633858255223251}
-  playerCountLabel: {fileID: 2586599570567022939}
-  sceneIndex: 0
+  serverName: {fileID: 6474633858255223251}
+  currentPlayers: {fileID: 2586599570567022939}
   joinButton: {fileID: 256311780243079356}
 --- !u!1 &3889621249426846896
 GameObject:
@@ -283,8 +282,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Unirse
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
+  m_sharedMaterial: {fileID: -671932251506518224, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -419,8 +418,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 0/4
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
+  m_sharedMaterial: {fileID: -671932251506518224, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -555,8 +554,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Nombre de la partida
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
+  m_sharedMaterial: {fileID: -671932251506518224, guid: 782c6d21a16c47e46ac1341d0d87ac91, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []

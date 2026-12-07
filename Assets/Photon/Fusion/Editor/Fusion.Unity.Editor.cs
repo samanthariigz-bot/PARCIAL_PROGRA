@@ -1811,12 +1811,13 @@ namespace Fusion.Editor {
     }
 
     static void ShutdownRunners() {
-      var runners = NetworkRunner.GetInstancesEnumerator();
-
-      while (runners.MoveNext()) {
-        if (runners.Current) {
-          runners.Current.Shutdown();
-        }
+      var runners = new System.Collections.Generic.List<NetworkRunner>();
+      var instances = NetworkRunner.GetInstancesEnumerator();
+      while (instances.MoveNext()) {
+        if (instances.Current) runners.Add(instances.Current);
+      }
+      foreach (var runner in runners) {
+        if (runner) runner.Shutdown();
       }
     }
 
